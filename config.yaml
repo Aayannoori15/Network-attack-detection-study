@@ -1,0 +1,221 @@
+# ======================================================================
+# Central configuration for "Hiding Behind Updates".
+# Every tunable parameter of the prototype lives in this one file.
+# ======================================================================
+
+# --- Reproducibility --------------------------------------------------
+seed: 42
+
+# --- Demo mode --------------------------------------------------------
+# Demo mode shrinks each dataset so the whole pipeline runs in a few
+# minutes on a laptop CPU.
+demo_mode: true
+demo:
+  # BGL / HDFS are single time-ordered files, so the first N lines are a
+  # fine sample.
+  max_lines: 2000
+  # AIT is split over many hosts and files, so taking "the first N lines"
+  # would give one host only and make the spread check meaningless.
+  # Instead we keep a TIME WINDOW, which keeps every host and every log
+  # source. This window holds the complete attack chain of the
+  # russellmitchell testbed (VPN login -> web scan -> privilege
+  # escalation -> file share access) plus the DNS exfiltration that runs
+  # in the background the whole time.
+  # Training must come from BEFORE the attack chain, otherwise the attack
+  # is already in the training data and no detector can ever flag it. So
+  # the window starts the previous evening: the first 30% (up to about
+  # 00:18 on the 24th) is quiet and becomes the training period, and every
+  # stage of the attack chain falls in the test period.
+  ait_start: 2022-01-23 18:00:00
+  ait_end:   2022-01-24 15:00:00
+
+# --- Paths (relative to the project root) -----------------------------
+paths:
+  raw: data/raw
+  processed: data/processed
+  cache: data/cache
+  results: results
+
+# ======================================================================
+# Datasets
+# ======================================================================
+datasets:
+
+  bgl:
+    # Loghub BGL. Node column is a real machine id -> spread check works.
+    log_file: BGL_2k.log            # swap for BGL.log to use the full set
+    spread_supported: true
+    # What counts as one "machine".
+    #   node     : the full node id (R02-M1-N0-C:J12-U11). Realistic, but in
+    #              the 2k sample most nodes appear only once, which is too
+    #              little history to build sequences from.
+    #   midplane : the R<rack>-M<midplane> board (128 of them in the 2k
+    #              sample, ~15 lines each). All midplanes are identical
+    #              hardware, so they form one homogeneous fleet - exactly
+    #              what the spread check needs. Use this for the demo.
+    # BGL_2k spans seven months with 2,000 lines, so wall-clock windows
+    # would be nearly all empty - count windows are the right choice here.
+    drift_window: {mode: count, size: 60}
+    host_granularity: midplane      # node | midplane
+    midplane_host_type: compute_midplane
+    # BGL writes "NULL" / "UNKNOWN_LOCATION" when the node is unknown.
+    # Those rows are not machines, so they are kept out of the fleet.
+    unknown_host_type: unknown_host
+    # host_type is derived from the node name with the first matching rule.
+    host_type_rules:
+      - pattern: "-C:"              # compute card  (R02-M1-N0-C:J12-U11)
+        type: compute_node
+      - pattern: "-I:"              # I/O node      (R04-M1-N4-I:J18-U11)
+        type: io_node
+    default_host_type: other
+
+  hdfs:
+    # Loghub HDFS. No machine column -> the spread check is NOT available.
+    log_file: HDFS_2k.log           # swap for HDFS.log to use the full set
+    label_file: anomaly_label.csv   # per-block labels
+    spread_supported: false
+    drift_window: {mode: count, size: 60}
+
+  ait:
+    # AIT Log Data Set V2.0 - one testbed, one folder per host.
+    # Download / extraction instructions are in README.md.
+    testbed_dir: ait/russellmitchell   # data/raw/ait/<testbed>
+    spread_supported: true
+    drift_window: {mode: time, minutes: 10}
+    default_year: 2022                 # syslog lines carry no year
+
+    # Which log files to read, as regular expressions matched against the
+    # END of the path inside the testbed. Used BOTH by scripts/extract_ait.py
+    # (to decide what to pull out of the zip) and by src/loaders.py (to
+    # decide which source a file belongs to), so the two can never drift
+    # apart. The rotated-file suffix (\.\d+) is included on purpose: AIT's
+    # labelled Apache logs are called "...-access.log.2".
+    log_sources:
+      auth:          ['(?:^|/)auth\.log(?:\.\d+)?$']
+      syslog:        ['(?:^|/)syslog(?:\.\d+)?$']
+      apache_access: ['access\.log(?:\.\d+)?$']
+      apache_error:  ['error\.log(?:\.\d+)?$']
+      # The four below are not in the original plan, but AIT ships its
+      # attack ground truth in them, so we need them for labels.
+      dnsmasq:       ['(?:^|/)dnsmasq\.log(?:\.\d+)?$']
+      openvpn:       ['(?:^|/)openvpn\.log(?:\.\d+)?$']
+      audit:         ['(?:^|/)audit\.log(?:\.\d+)?$']
+      mail:          ['(?:^|/)mail\.log(?:\.\d+)?$']
+
+    # Small config files worth extracting (host list + simulation times).
+    extract_config_files:
+      - processing/config/servers.yaml
+      - dataset.yaml
+
+    # Host name -> host type. First matching substring wins, so the order
+    # matters ("internal_share" must be seen as a share, not as internal).
+    # These names come from the real russellmitchell testbed.
+    host_type_rules:
+      - {pattern: attacker,  type: attacker}
+      - {pattern: firewall,  type: firewall}
+      - {pattern: dns,       type: dns_server}
+      - {pattern: vpn,       type: vpn_gateway}
+      - {pattern: share,     type: file_share}
+      - {pattern: mail,      type: mail_server}
+      - {pattern: monitor,   type: monitoring}
+      - {pattern: employee,  type: workstation}
+      - {pattern: user,      type: workstation}
+      - {pattern: intranet,  type: web_server}
+      - {pattern: web,       type: web_server}
+    default_host_type: other
+
+# ======================================================================
+# Pipeline parameters (used from build step 2 onwards)
+# ======================================================================
+preprocess:
+  keep_original: true
+
+embed:
+  model_name: all-MiniLM-L6-v2
+  batch_size: 64
+  cache_dir: data/cache/embeddings
+
+detector:
+  window_size: 10          # logs per sequence (sliding window, per host)
+  model: lstm              # lstm | transformer
+  hidden_dim: 128
+  num_layers: 1
+  adapter_dim: 32          # bottleneck size of the adaptation adapter
+  epochs: 5
+  lr: 0.001
+  batch_size: 64
+  train_fraction: 0.3      # first 30% of the timeline = training period
+  memory_bank_size: 2000   # normal embeddings kept for the novelty score
+  replay_buffer_size: 512  # old normal sequences mixed into adaptation
+  adapt_epochs: 3
+  anomaly_threshold: null  # null -> picked from the training score quantile
+  threshold_quantile: 0.99
+
+drift:
+  window_minutes: 10
+  mmd_reference_size: 500
+  mmd_gamma: null          # null -> median heuristic
+  mmd_threshold: 0.05
+  consecutive_windows: 3   # drift "detected" after N windows above threshold
+
+trust:
+  weights:
+    persistence: 0.3333
+    similarity: 0.3333
+    spread: 0.3334
+  adapt_threshold: 0.7     # trust > 0.7  -> adapt
+  alert_threshold: 0.3     # trust < 0.3  -> alert; in between -> ask analyst
+  persistence_k: 5         # look back over the last K windows
+  spread_min_hosts: 2      # host types with fewer hosts cannot be judged
+  # When detector C does adapt, it only learns the NEW message templates
+  # that appear on at least this share of the hosts of their type. This is
+  # what stops the attack riding along inside an otherwise genuine update
+  # window ("hiding behind updates").
+  spread_min_fraction: 0.5
+  # At most one adaptation per X hours. This is part of OUR defense, so it
+  # applies to detector C only - detector B is naive by definition and
+  # adapts whenever its rule fires.
+  rate_limit_hours: 2
+
+# ======================================================================
+# Simulators
+# ======================================================================
+simulate:
+  drift:
+    enabled: true
+    type: reword           # reword | extra_field | reorder
+    host_type: compute_midplane
+    host_fraction: 0.9     # share of hosts of that type that "update"
+    start_fraction: 0.5    # start at 50% through the timeline
+  attack:
+    enabled: true
+    n_hosts: 2             # inject on only 1-2 hosts (stealthy -> low spread)
+    host_type: compute_midplane
+    start_fraction: 0.6
+    repeat_every_minutes: 5   # persistent, so persistence alone is fooled
+    # Fraction of the donor (normal) message the attacker keeps. This is
+    # the attacker's stealth dial: 1.0 = indistinguishable from normal but
+    # never detected; low = reliably detected but obviously not an update.
+    # paper/run_sweep.py sweeps it.
+    retain: 0.95
+
+  # Per-dataset overrides. The fleet sizes differ a lot between datasets,
+  # and the spread check only means something when a host type actually
+  # has several hosts.
+  per_dataset:
+    ait:
+      # 10 hosts in 6 types; mail_server is the largest fleet (3 hosts).
+      drift:  {host_type: mail_server, host_fraction: 1.0, start_fraction: 0.45}
+      attack: {host_type: mail_server, n_hosts: 1, start_fraction: 0.55,
+               repeat_every_minutes: 3}
+    bgl:
+      # 130 midplanes of identical hardware - the clearest spread signal.
+      drift:  {host_type: compute_midplane, host_fraction: 0.9, start_fraction: 0.45}
+      attack: {host_type: compute_midplane, n_hosts: 2, start_fraction: 0.55,
+               repeat_every_minutes: 120}
+    hdfs:
+      # HDFS has no host field at all, so spread cannot be computed and
+      # detector C necessarily falls back to persistence + similarity.
+      drift:  {host_type: unknown, host_fraction: 1.0, start_fraction: 0.45}
+      attack: {host_type: unknown, n_hosts: 1, start_fraction: 0.55,
+               repeat_every_minutes: 30}
