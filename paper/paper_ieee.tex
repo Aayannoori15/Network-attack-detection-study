@@ -106,14 +106,18 @@ Several evaluations question whether they earn their complexity: Landauer
 event-based detection on common benchmarks, and Yu \emph{et al.}~\cite{yu2024icse}
 find classical algorithms competitive in accuracy and faster. A survey of log
 representations~\cite{wu2023representation} compares count vectors, TF-IDF,
-Word2Vec, FastText and BERT, but not character statistics.
+Word2Vec, FastText and BERT, but not character statistics, and a recent
+comparison on BGL, Thunderbird and Spirit finds BERT-based embeddings the most
+effective representation~\cite{wang2026semantic}.
 
 \textbf{Character-level statistics.} Kruegel and Vigna~\cite{kruegel2003}
 scored HTTP parameters with an attribute-length model and a
 character-distribution model. Length, entropy and character-class ratios are
-standard in malicious-URL and DGA detection, and the AIT group's own
-\emph{logdata-anomaly-miner} provides an entropy detector for random-looking
-strings in logs~\cite{aminer}. In log anomaly detection such statistics have
+standard in malicious-URL and DGA detection, and the AIT group's AMiner
+pipeline~\cite{aminer} includes entropy and character-set detectors for log
+values. On AIT v2 itself, AMiner is reported to flag the DNS exfiltration
+through changes in DNS event frequency once the exfiltration
+stops~\cite{landauer2024alert}. In log anomaly detection such statistics have
 mainly been used as inputs to deep autoencoders~\cite{studiawan2021,catillo2022autolog}.
 Our detector combines known pieces---these features, the modified $z$-score of
 Iglewicz and Hoaglin~\cite{iglewicz1993} with the IQR as scale, and HBOS-style
@@ -122,7 +126,11 @@ for any of them. Our contribution is the measurement: how this combination
 behaves as a stand-alone detector against modern baselines, on which attacks,
 and under contamination.
 
-\textbf{Poisoning and contamination.} Cheng \emph{et al.}~\cite{cheng2025backdoor}
+\textbf{Poisoning and contamination.} Rubinstein \emph{et
+al.}~\cite{rubinstein2009antidote} showed that a robust, median-based variant
+of PCA limits poisoning of network anomaly detectors; the robustness of a
+median/IQR profile that we observe is consistent with that earlier result
+rather than a new principle. Cheng \emph{et al.}~\cite{cheng2025backdoor}
 inject backdoors into DeepLog and LogBERT by poisoning training data with
 normal-looking trigger sequences and modifying the training objective; their
 attacker controls training. Azor \emph{et al.}~\cite{azor2026} study log
@@ -235,7 +243,10 @@ Test (final 50\%): lines / attacks & 100{,}118 / 5{,}815 (5.8\%)\\
 \end{table}
 
 \textbf{Protocol.} Models are fitted on the normal lines of the training
-period only. Hyperparameters and the threshold quantile
+period only. The training period itself contains 3{,}894 attack lines: the
+AIT designers deliberately start the exfiltration before the data set begins,
+to challenge anomaly-based detectors~\cite{landauer2024alert}. We remove these
+lines using labels, which a real deployment could not do (\S\ref{sec:proscons}). Hyperparameters and the threshold quantile
 $q\in\{0.80,0.90,0.95,0.97,0.99,0.995\}$ are chosen on validation by PR-AUC,
 and test is evaluated once. Because validation is labelled and attack-heavy,
 this selection is \emph{not} unsupervised; it gives every baseline the same
@@ -328,7 +339,10 @@ above chance. Random vectors keep templates distinct but carry no semantics;
 MiniLM, trained on natural language, places an exfiltration query close to an
 ordinary DNS lookup because both ``mean'' a DNS lookup. The below-chance
 scores are therefore a genuine failure of the semantic representation on this
-attack, not a sign error in the detectors.
+attack, not a sign error in the detectors. This differs from results on
+BGL, Thunderbird and Spirit, where BERT embeddings perform
+best~\cite{wang2026semantic}, which suggests that the effect depends on the
+dataset and the attack.
 
 \begin{table}[t]
 \centering
@@ -520,6 +534,10 @@ attack. Source: \texttt{results/paper/threshold\_sweep\_lexical\_stats.csv}.}
   brittle (\S\ref{sec:threshold}); at the best point, one false alarm per true
   one and 11.3\% of lines flagged---acceptable for triage, not for autonomous
   alerting.
+\item \emph{Training is cleaned with labels.} The 3{,}894 attack lines
+  already present in the training period are removed before fitting. A truly
+  unsupervised deployment would fit on them, and since exfiltration is active
+  from the start of AIT, this natural contamination case was not measured.
 \item \emph{Validation is labelled and attack-heavy.} Model and threshold
   selection uses labels (50\% attacks), which a real deployment would not have.
 \item \emph{Semantic baselines are not tuned for this attack.} The below-chance
@@ -576,11 +594,17 @@ B.~Yu \emph{et al.}, ``Deep learning or classical machine learning? An empirical
 \bibitem{wu2023representation}
 X.~Wu, H.~Li, and F.~Khomh, ``On the effectiveness of log representation for log-based anomaly detection,'' \emph{Empirical Softw. Eng.}, vol.~28, 2023.
 
+\bibitem{wang2026semantic}
+Y.~Wang, Y.~Song, X.~Li, N.~Reinikainen, and M.~V.~M\"antyl\"a, ``A comparative study of semantic log representations for software log-based anomaly detection,'' arXiv:2604.08028, 2026.
+
 \bibitem{kruegel2003}
 C.~Kruegel and G.~Vigna, ``Anomaly detection of web-based attacks,'' in \emph{Proc. ACM CCS}, 2003, pp. 251--261.
 
 \bibitem{aminer}
-AIT Austrian Institute of Technology, ``logdata-anomaly-miner: EntropyDetector,'' 2024. [Online]. Available: \url{https://github.com/ait-aecid/logdata-anomaly-miner/wiki/HowTo-EntropyDetector}
+M.~Landauer, M.~Wurzenberger, and F.~Skopik, ``AMiner: A modular log data analysis pipeline for anomaly-based intrusion detection,'' \emph{Digital Threats: Res. Pract.}, vol.~4, no.~1, 2023.
+
+\bibitem{landauer2024alert}
+M.~Landauer, F.~Skopik, and M.~Wurzenberger, ``Introducing a new alert data set for multi-step attack analysis,'' in \emph{Proc. Cyber Security Experimentation and Test Workshop (CSET)}, 2024.
 
 \bibitem{studiawan2021}
 H.~Studiawan and F.~Sohel, ``Anomaly detection in a forensic timeline with deep autoencoders,'' \emph{J. Inf. Secur. Appl.}, vol.~63, 103002, 2021.
@@ -593,6 +617,9 @@ B.~Iglewicz and D.~C.~Hoaglin, \emph{How to Detect and Handle Outliers}. Milwauk
 
 \bibitem{goldstein2012hbos}
 M.~Goldstein and A.~Dengel, ``Histogram-based outlier score (HBOS): A fast unsupervised anomaly detection algorithm,'' in \emph{KI-2012: Poster and Demo Track}, 2012, pp. 59--63.
+
+\bibitem{rubinstein2009antidote}
+B.~I.~P.~Rubinstein \emph{et al.}, ``ANTIDOTE: Understanding and defending against poisoning of anomaly detectors,'' in \emph{Proc. ACM Internet Measurement Conf. (IMC)}, 2009.
 
 \bibitem{cheng2025backdoor}
 H.~Cheng, D.~Xu, and S.~Yuan, ``Backdoor attack against log anomaly detection models,'' in \emph{Companion Proc. ACM Web Conf. (WWW)}, 2025, pp. 915--918.
