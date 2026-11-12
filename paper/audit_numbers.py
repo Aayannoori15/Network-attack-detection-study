@@ -123,4 +123,9 @@ for ds, n, a in (("bgl",776,46), ("hdfs",1681,57)):
     chk(f"{ds} anomalies", a, int(b.loc["lexical_stats","attacks"]), 0)
     chk(f"{ds} lexical_stats F1", 0.000, float(b.loc["lexical_stats","f1"]), 1e-9)
 
+print("\n### consistency counts quoted in prose")
+chk("models in Table 2", 13, len(tun), 0)
+chk("baselines (= models - 1)", 12, len(tun) - 1, 0)
+chk("below-chance baselines (S7)", 5, int((tun["test_roc_auc"] < 0.5).sum()), 0)
+
 print(f"\n{'='*60}\nPASS {ok}   FAIL {bad}")

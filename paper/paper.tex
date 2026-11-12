@@ -5,7 +5,7 @@
 % ---------------------------------------------------------------------------
 \documentclass[10pt]{article}
 
-\usepackage[letterpaper,margin=0.95in]{geometry}
+\usepackage[letterpaper,margin=0.92in]{geometry}
 \usepackage{newtxtext}
 \usepackage{newtxmath}
 \usepackage{graphicx}
@@ -18,7 +18,7 @@
 \makeatletter\g@addto@macro\UrlBreaks{\UrlOrds}\makeatother
 \usepackage{enumitem}
 
-\setlength{\parskip}{0.2em}
+\setlength{\parskip}{0.12em}
 \setlength{\abovecaptionskip}{4pt}
 \setlength{\belowcaptionskip}{0pt}
 \setlength{\floatsep}{8pt}
@@ -62,9 +62,10 @@ distribution is heavily tied, so percentile thresholding is unstable and F1
 collapses from $0.657$ to $0$ between the $93.5$th and $94$th percentile. Neither
 the features nor the scoring rule are new --- the detector composes Kruegel and
 Vigna's 2003 web-attack features with a standard robust $z$-score and
-per-feature independent scoring --- but the log anomaly detection literature has
-omitted this family, and under a poisoned retrain it is the only thing that
-holds.
+per-feature independent scoring --- but the literature uses such statistics only
+as inputs to deep models, never as the detector itself. The aggregation is what
+carries it: HBOS over the identical eight features reaches ROC-AUC $0.729$
+against $0.963$.
 \end{abstract}
 
 % ===========================================================================
@@ -119,7 +120,7 @@ all~\cite{wu2023representation}. More pointedly, the AIT authors' own critical
 review of log datasets --- a paper whose entire argument is that simple
 baselines should be reported --- proposes four of them (new events, sequence
 lengths, event-count-vector clustering, $n$-grams), every one template- or
-sequence-level~\cite{landauer2024critical}. The simplest baseline was skipped,
+sequence-level~\cite{landauer2024critical}. That baseline was not among them,
 and it is the one that survives poisoning.
 
 \paragraph{Contributions.}
@@ -130,15 +131,16 @@ and it is the one that survives poisoning.
 \item Evidence that a non-memorising, distribution-level detector is
   structurally resistant to this attack, holding ROC-AUC $0.963 \to 0.958$
   while a memory-bank detector falls to $0.415$ (\S\ref{sec:poison}).
-\item A thirteen-model benchmark on AIT under a three-way temporal split in which
-  the character-shape detector leads on both ranking metrics, at $1/25$ the
-  training cost of the LSTM (\S\ref{sec:detection}).
+\item A thirteen-model benchmark on AIT in which the character-shape detector
+  leads both ranking metrics at $1/25$ the LSTM's training cost, and a
+  controlled comparison against HBOS on identical features showing the
+  aggregation rule, not the features, carries the gain (\S\ref{sec:detection}).
 \item An ablation showing the $384$-d sentence embeddings are actively harmful:
   replacing them with random unit vectors \emph{improves} every model that reads
   them, by up to $0.165$ F1 (\S\ref{sec:ablation}).
-\item A negative result we consider as important as the positive ones: the
-  method's tied score distribution makes percentile thresholding unstable, and
-  we characterise exactly where it breaks (\S\ref{sec:threshold}).
+\item A negative result we weight as highly as the positive ones: the tied
+  score distribution makes percentile thresholding unstable, and we characterise
+  where it breaks (\S\ref{sec:threshold}).
 \end{enumerate}
 
 % ===========================================================================
@@ -595,10 +597,10 @@ syslog-and-web enterprise testbed. Replication on full BGL, full HDFS and the
 other AIT scenarios is the necessary next step.
 
 \paragraph{Below-chance baselines.} Isolation Forest ($0.174$), the LSTM
-($0.337$), the hybrid ($0.358$) and PCA ($0.405$) all score below ROC-AUC $0.5$
-on this split. A detector worse than random is evidence of a misconfigured
+($0.337$), the hybrid ($0.358$), PCA ($0.405$) and one-class SVM ($0.440$) all
+score below ROC-AUC $0.5$ on this split. A detector worse than random is evidence of a misconfigured
 baseline, not of a strong proposal. We report them as produced by the shared
-tuning protocol, but we do not claim a meaningful comparison against these four,
+tuning protocol, but we do not claim a meaningful comparison against these five,
 and the honest reading of Table~\ref{tab:main} restricts itself to the detectors
 above chance. Diagnosing them --- most likely the interaction between embedding
 geometry and these detectors' distance assumptions --- is outstanding work.

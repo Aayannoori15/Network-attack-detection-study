@@ -20,6 +20,7 @@ tectonic paper/paper.tex       # -> paper/paper.pdf   (9 pages)
 | `make_figs.py` | all five figures, built from `results/` |
 | `png_preview.py` | renders the same figures as PNG so you can look at them |
 | `NUMBERS.md` | **read this** — maps every number in the paper to its source file |
+| `audit_numbers.py` | re-verifies all 184 numeric and count claims against `results/` |
 | `figs/` | `fig_*.pdf` ship in the paper; `png_fig_*.png` are previews only |
 
 ## Regenerating the threshold sweep
