@@ -144,7 +144,7 @@ def fig_ablation():
 def fig_threshold():
     d = pd.read_csv("results/paper/threshold_sweep_lexical_stats.csv")
     q = d["quantile"].to_numpy()
-    fig, ax = plt.subplots(figsize=(6.6, 2.7))
+    fig, ax = plt.subplots(figsize=(6.6, 2.3))
     for col, c, m in (("recall", BLUE, "o"), ("precision", ORANGE, "s"), ("f1", VIOLET, "^")):
         ax.plot(q * 100, d[col], color=c, lw=1.7, zorder=3)
         ax.plot(q[::10] * 100, d[col].to_numpy()[::10], ls="", marker=m, ms=3.6,

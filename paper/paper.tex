@@ -105,16 +105,22 @@ We want to be precise about what is and is not novel here. The features are old.
 Kruegel and Vigna's 2003 model of web-based attacks scored HTTP query parameters
 on exactly this basis --- an attribute-length model using the Chebyshev
 inequality, and an attribute character-distribution
-model~\cite{kruegel2003}. What is new is that this family is
-\emph{absent} from log anomaly detection. A recent survey of log representation
+model~\cite{kruegel2003}. Nor are they unknown in log analysis: the field's
+standard survey lists a \emph{statistical properties} category covering log
+message lengths~\cite{studiawan2021} and entropy over chunks of
+lines~\cite{catillo2022}. In both, however, the statistics are inputs to a deep
+autoencoder over windows. What we do not find is the family used as a
+\emph{detector} --- a per-line character-shape profile read directly as the
+anomaly score, nothing learned on top --- and the places such a baseline should
+appear do not contain one. A recent survey of log representation
 techniques evaluates message-count vectors, two TF-IDF variants, Word2Vec,
 FastText and BERT, and no character-level statistics at
-all~\cite{wu2023representation}. More pointedly, the AIT
-authors' own critical review of log datasets --- a paper whose entire argument
-is that simple baselines should be reported --- proposes four of them (new
-events, sequence lengths, event-count-vector clustering, $n$-grams), every one
-template- or sequence-level~\cite{landauer2024critical}.
-The simplest baseline was skipped, and it is the one that survives poisoning.
+all~\cite{wu2023representation}. More pointedly, the AIT authors' own critical
+review of log datasets --- a paper whose entire argument is that simple
+baselines should be reported --- proposes four of them (new events, sequence
+lengths, event-count-vector clustering, $n$-grams), every one template- or
+sequence-level~\cite{landauer2024critical}. The simplest baseline was skipped,
+and it is the one that survives poisoning.
 
 \paragraph{Contributions.}
 \begin{enumerate}[leftmargin=1.4em,itemsep=0.15em,topsep=0.25em]
@@ -166,7 +172,9 @@ the Chebyshev inequality against a learned mean and variance, and attribute
 character distribution --- are close relatives of the detector studied here;
 their scores combine as a weighted sum $\sum_m w_m(1-p_m)$ over models. The same
 features (length, entropy, digit and special-character ratios) are standard in
-malicious-URL and DGA detection. Our variant rescales by
+malicious-URL and DGA detection, and two have been used on logs as autoencoder
+inputs~\cite{catillo2022,studiawan2021} --- though neither thresholds them
+directly. Our variant rescales by
 median and IQR rather than mean and variance, so a contaminated training set
 cannot set the scale, and applies to arbitrary log lines rather than parsed
 HTTP parameters.
@@ -672,6 +680,17 @@ M.~Landauer, F.~Skopik, and M.~Wurzenberger.
 \newblock A Critical Review of Common Log Data Sets Used for Evaluation of
 Sequence-Based Anomaly Detection Techniques.
 \newblock \emph{Proc.\ ACM on Software Engineering}, 1(FSE), Article 61, 2024.
+
+\bibitem{studiawan2021}
+H.~Studiawan and F.~Sohel.
+\newblock Anomaly Detection in a Forensic Timeline with Deep Autoencoders.
+\newblock \emph{Journal of Information Security and Applications},
+63:103002, 2021.
+
+\bibitem{catillo2022}
+M.~Catillo, A.~Pecchia, and U.~Villano.
+\newblock AutoLog: Anomaly Detection by Deep Autoencoding of System Logs.
+\newblock \emph{Expert Systems with Applications}, 191:116263, 2022.
 
 \bibitem{wu2023representation}
 X.~Wu, H.~Li, and F.~Khomh.
