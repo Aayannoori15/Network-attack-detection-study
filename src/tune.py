@@ -226,8 +226,16 @@ def main() -> int:
             "test_recall": round(t.get("recall", 0), 4),
         })
     if rows:
-        table = pd.DataFrame(rows).sort_values("test_pr_auc", ascending=False)
-        table.to_csv(out_dir / f"{args.dataset}_summary.csv", index=False)
+        table = pd.DataFrame(rows)
+        # Tuning one model must not wipe the other rows: merge into whatever
+        # is already on disk, replacing only the models we just re-ran.
+        summary_path = out_dir / f"{args.dataset}_summary.csv"
+        if summary_path.exists():
+            previous = pd.read_csv(summary_path)
+            keep = previous[~previous["model"].isin(table["model"])]
+            table = pd.concat([keep, table], ignore_index=True)
+        table = table.sort_values("test_pr_auc", ascending=False)
+        table.to_csv(summary_path, index=False)
         print(f"\n{'='*78}\nTUNED RESULTS - {args.dataset.upper()}\n{'='*78}")
         print(table.to_string(index=False))
         print(f"\nwrote {out_dir / (args.dataset + '_summary.csv')}")

@@ -372,6 +372,63 @@ class LexicalIsolationForest(SklearnModel):
         return -self.model.score_samples(ctx.lexical(test))
 
 
+class LexicalHBOS(BaseModel):
+    """HBOS over the same eight character statistics.
+
+    The controlled comparison for LexicalStats: identical features, a
+    different way of turning them into one score. Goldstein and Dengel
+    (KI-2012) build one histogram per feature, normalise each so its tallest
+    bin is 1.0 - which is their way of giving every feature equal weight,
+    the job median/IQR does for us - and then SUM the log inverse bin
+    heights:
+
+        HBOS(p) = sum_i log(1 / hist_i(p))
+
+    So the only thing that differs from Eq. 1 of the paper is sum versus
+    max. If the max matters, it shows up here.
+    """
+
+    name = "lexical_hbos"
+
+    def fit(self, train, ctx):
+        X = ctx.lexical(train)
+        n, d = X.shape
+        k = self.params.get("n_bins", "sqrt")
+        self.k = max(2, int(np.sqrt(n)) if k == "sqrt" else int(k))
+        self.edges, self.heights = [], []
+        for j in range(d):
+            col = X[:, j]
+            lo, hi = float(col.min()), float(col.max())
+            if hi <= lo:
+                # Constant in training. Not "carries nothing": one bin of
+                # height 1.0, so anything OFF that value is out of range and
+                # scores the floor, which is the behaviour we want.
+                self.edges.append(np.array([lo, lo]))
+                self.heights.append(np.array([1.0]))
+                continue
+            counts, edges = np.histogram(col, bins=self.k, range=(lo, hi))
+            h = counts.astype(float)
+            h /= h.max() if h.max() > 0 else 1.0   # tallest bin -> 1.0
+            self.edges.append(edges); self.heights.append(h)
+
+    def score(self, test, ctx):
+        X = ctx.lexical(test)
+        # A value the training data never produced gets the largest possible
+        # per-feature score rather than an infinite one.
+        floor = float(self.params.get("density_floor", 1e-3))
+        out = np.zeros(len(X), dtype=float)
+        for j in range(X.shape[1]):
+            edges, heights = self.edges[j], self.heights[j]
+            nbin = len(heights)
+            idx = np.digitize(X[:, j], edges[1:-1])      # 0 .. nbin-1
+            dens = heights[np.clip(idx, 0, nbin - 1)]
+            # out-of-range on either side is unseen, not merely rare
+            outside = (X[:, j] < edges[0]) | (X[:, j] > edges[-1])
+            dens = np.where(outside, 0.0, dens)
+            out += np.log(1.0 / np.maximum(dens, floor))
+        return out
+
+
 class LexicalPlusNovelty(BaseModel):
     """Character statistics and template novelty, combined.
 
@@ -503,6 +560,7 @@ MODELS: Dict[str, type] = {
     LexicalPlusNovelty.name: LexicalPlusNovelty,
     TemplateFrequency.name: TemplateFrequency,
     PerSourceFrequency.name: PerSourceFrequency,
+    LexicalHBOS.name: LexicalHBOS,
     NoveltyKNN.name: NoveltyKNN,
     IsolationForestModel.name: IsolationForestModel,
     LOFModel.name: LOFModel,
@@ -513,7 +571,8 @@ MODELS: Dict[str, type] = {
 }
 
 FAST_MODELS = ["template_frequency", "per_source_frequency", "novelty_knn",
-               "lexical_stats", "lexical_novelty", "pca_recon", "isolation_forest"]
+               "lexical_stats", "lexical_novelty", "lexical_hbos", "pca_recon",
+               "isolation_forest"]
 
 
 def make(name: str, **params) -> BaseModel:

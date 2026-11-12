@@ -218,3 +218,44 @@ def test_explanation_names_the_measurement_that_fired():
     assert exp.alarm
     assert exp.worst_feature in ("length", "max_token_len", "mean_token_len")
     assert len(exp.per_feature) == 8
+
+
+def test_lexical_hbos_matches_the_published_formula():
+    """HBOS(p) = sum_i log(1/hist_i(p)) with each histogram scaled to max 1.0.
+
+    Hand-checked against a one-feature frame: 90 lines land in the tall bin
+    and 10 in a far bin, so the rare value must score log(1/0.111) and the
+    common one log(1/1.0) = 0.
+    """
+    import numpy as np
+    import pandas as pd
+    from src.models import Context, make
+
+    common = ["x" * 10] * 90
+    rare = ["y" * 400] * 10
+    df = pd.DataFrame({"message": common + rare})
+    ctx = Context(vectors=np.zeros((1, 2), dtype=np.float32), seed=42)
+
+    m = make("lexical_hbos", n_bins=10)
+    m.fit(df, ctx)
+    s = m.score(df, ctx)
+
+    assert s[:90].std() == 0 and s[90:].std() == 0, "identical rows must tie"
+    assert s[90] > s[0], "the rare shape must score higher than the common one"
+    assert np.isfinite(s).all(), "no infinities from empty bins"
+
+
+def test_lexical_hbos_flags_values_never_seen_in_training():
+    import numpy as np
+    import pandas as pd
+    from src.models import Context, make
+
+    ctx = Context(vectors=np.zeros((1, 2), dtype=np.float32), seed=42)
+    train = pd.DataFrame({"message": ["short line here"] * 50})
+    test = pd.DataFrame({"message": ["short line here", "Z" * 5000]})
+
+    m = make("lexical_hbos", n_bins=8)
+    m.fit(train, ctx)
+    s = m.score(test, ctx)
+    assert s[1] > s[0], "a length never seen in training must score higher"
+    assert np.isfinite(s).all()

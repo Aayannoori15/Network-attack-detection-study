@@ -30,7 +30,7 @@ FIGS = "paper/figs"
 
 NICE = {
     "lexical_stats": "Lexical statistics", "lexical_novelty": "Lexical + novelty",
-    "lexical_iforest": "Lexical + iForest", "template_frequency": "Template frequency",
+    "lexical_iforest": "Lexical + iForest", "lexical_hbos": "Lexical + HBOS", "template_frequency": "Template frequency",
     "per_source_frequency": "Per-source frequency", "novelty_knn": "Novelty (k-NN)",
     "isolation_forest": "Isolation Forest", "lof": "Local Outlier Factor",
     "ocsvm": "One-class SVM", "pca_recon": "PCA reconstruction",
@@ -38,6 +38,7 @@ NICE = {
 }
 FAMILY = {
     "lexical_stats": "lexical", "lexical_novelty": "lexical", "lexical_iforest": "lexical",
+    "lexical_hbos": "lexical",
     "template_frequency": "counting", "per_source_frequency": "counting", "novelty_knn": "counting",
     "isolation_forest": "classical ML", "lof": "classical ML", "ocsvm": "classical ML",
     "pca_recon": "classical ML", "sequence_lstm": "sequence", "hybrid": "sequence",
@@ -51,7 +52,7 @@ def fig_comparison():
     d["lbl"] = d.model.map(NICE)
     d["col"] = d.model.map(FAMILY).map(FAM_COLOR)
     y = np.arange(len(d))
-    fig, axes = plt.subplots(1, 2, figsize=(6.6, 3.5), sharey=True,
+    fig, axes = plt.subplots(1, 2, figsize=(6.6, 3.15), sharey=True,
                              gridspec_kw={"wspace": 0.08})
     for ax, metric, title in ((axes[0], "test_roc_auc", "ROC-AUC"),
                               (axes[1], "test_pr_auc", "PR-AUC")):
@@ -64,7 +65,7 @@ def fig_comparison():
         ax.grid(axis="x", zorder=0)
         ax.set_axisbelow(True)
     axes[0].axvline(0.5, color=GREY, ls=(0, (3, 2)), lw=0.8, zorder=4)
-    axes[0].text(0.5, len(d) - 0.95, " chance", fontsize=7, color=GREY, va="top")
+    axes[0].text(0.5, 0.75, " chance", fontsize=7, color=GREY, va="center")
     axes[0].set_yticks(y, d.lbl)
     handles = [plt.Line2D([], [], marker="s", ls="", ms=6, color=c, label=f)
                for f, c in FAM_COLOR.items()]
@@ -83,7 +84,7 @@ def fig_poisoning():
               "lexical_novelty": AQUA, "novelty_knn": VIOLET, "sequence_lstm": RED}
     marks = {"lexical_stats": "o", "template_frequency": "s", "lexical_novelty": "^",
              "novelty_knn": "D", "sequence_lstm": "v"}
-    fig, axes = plt.subplots(1, 2, figsize=(6.6, 2.9), gridspec_kw={"wspace": 0.26})
+    fig, axes = plt.subplots(1, 2, figsize=(6.6, 2.65), gridspec_kw={"wspace": 0.26})
     for ax, metric, lab in ((axes[0], "roc_auc", "ROC-AUC"), (axes[1], "f1", "F1")):
         g = r.groupby(["model", "poison_target"])[metric]
         mean, sd = g.mean().unstack(), g.std().unstack()
