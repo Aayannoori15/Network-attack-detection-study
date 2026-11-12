@@ -59,10 +59,12 @@ attacker to write into. An ablation confirms the sentence embeddings are not
 merely unnecessary but harmful, costing up to $0.165$ F1 relative to random unit
 vectors. We also report the method's main weakness honestly: its score
 distribution is heavily tied, so percentile thresholding is unstable and F1
-collapses from $0.657$ to $0$ between the $93.5$th and $94$th percentile. The
-features themselves are not new --- they descend from Kruegel and Vigna's 2003
-web-attack models --- but the log anomaly detection literature has omitted them,
-and under a poisoned retrain they are the only thing that holds.
+collapses from $0.657$ to $0$ between the $93.5$th and $94$th percentile. Neither
+the features nor the scoring rule are new --- the detector composes Kruegel and
+Vigna's 2003 web-attack features with a standard robust $z$-score and
+per-feature independent scoring --- but the log anomaly detection literature has
+omitted this family, and under a poisoned retrain it is the only thing that
+holds.
 \end{abstract}
 
 % ===========================================================================
@@ -164,12 +166,25 @@ the Chebyshev inequality against a learned mean and variance, and attribute
 character distribution --- are close relatives of the detector studied here;
 their scores combine as a weighted sum $\sum_m w_m(1-p_m)$ over models. The same
 features (length, entropy, digit and special-character ratios) are standard in
-malicious-URL and DGA detection. Our variant differs in three ways: it uses
+malicious-URL and DGA detection. Our variant rescales by
 median and IQR rather than mean and variance, so a contaminated training set
-cannot set the scale; it aggregates by maximum rather than weighted sum, so one
-anomalous dimension suffices; and it applies to arbitrary log lines rather than
-parsed HTTP parameters. We claim the transfer and the robustness analysis, not
-the features.
+cannot set the scale, and applies to arbitrary log lines rather than parsed
+HTTP parameters.
+
+Stated precisely, the detector composes three standard pieces. The features are
+Kruegel and Vigna's. The per-feature rescaling is the \emph{modified $z$-score}
+of Iglewicz and Hoaglin~\cite{iglewicz1993}, which divides the deviation from
+the median by a robust spread estimator --- the MAD in the original, the IQR
+here. The per-feature-independent treatment is that of
+HBOS~\cite{goldstein2012}, which likewise normalises every feature so that each
+contributes equally before the scores are combined. The one place we depart is
+the combination itself: HBOS sums the log inverse bin heights of univariate
+histograms, $\mathrm{HBOS}(p) = \sum_i \log(1/\mathrm{hist}_i(p))$, whereas
+Eq.~\ref{eq:score} takes the \emph{maximum} of the per-feature scores, so that
+one extreme dimension raises an alarm instead of being diluted by seven ordinary
+ones --- the property \S\ref{sec:poison} shows matters under poisoning. No
+component is novel and we claim none of them; we claim the transfer to logs and
+the robustness analysis.
 
 \paragraph{Poisoning and adversarial attacks.}
 Evasion attacks against log detectors are
@@ -256,7 +271,8 @@ non-alphanumeric, and $n_{\text{tok}}$ is the token count.
 
 Fitting means recording, for each dimension $j$ over the normal training lines,
 the median $m_j$ and the interquartile range $s_j = \max(Q_{75}-Q_{25},
-10^{-6})$. That is the entire model: $16$ numbers, independent of training-set
+10^{-6})$; the ratio in Eq.~\ref{eq:score} is the modified $z$-score of
+Iglewicz and Hoaglin~\cite{iglewicz1993} with the IQR in place of the MAD. That is the entire model: $16$ numbers, independent of training-set
 size. The score of a test line is the largest robust deviation across
 dimensions,
 \begin{equation}
@@ -622,13 +638,27 @@ trusted, they are what is left standing.
 
 % ===========================================================================
 \begin{thebibliography}{99}
-\small
+\footnotesize
+\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 
 \bibitem{kruegel2003}
 C.~Kruegel and G.~Vigna.
 \newblock Anomaly Detection of Web-based Attacks.
 \newblock In \emph{Proc.\ 10th ACM Conference on Computer and Communications
 Security (CCS)}, pp.\ 251--261, 2003.
+
+\bibitem{iglewicz1993}
+B.~Iglewicz and D.~C. Hoaglin.
+\newblock \emph{How to Detect and Handle Outliers}.
+\newblock ASQC Basic References in Quality Control, Vol.~16. ASQC Quality
+Press, Milwaukee, WI, 1993.
+
+\bibitem{goldstein2012}
+M.~Goldstein and A.~Dengel.
+\newblock Histogram-based Outlier Score (HBOS): A Fast Unsupervised Anomaly
+Detection Algorithm.
+\newblock In \emph{KI-2012: Poster and Demo Track}, 35th German Conference on
+Artificial Intelligence, pp.\ 59--63, 2012.
 
 \bibitem{landauer2021ait}
 M.~Landauer, F.~Skopik, M.~Wurzenberger, et al.

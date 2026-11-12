@@ -59,5 +59,10 @@ pd.DataFrame(rows).to_csv("results/paper/threshold_sweep_lexical_stats.csv", ind
 - [ ] Verify the four citations I could not fetch in full: `wu2023representation`
       (venue/volume), `yu2024deep` (author list, ICSE'24 vs FSE'23),
       `lu2022blackbox` (author list), `jia2022certified` (page numbers)
+- [ ] `goldstein2012`: authors, title and the HBOS formula were read from the
+      authors' own PDF; the venue string (KI-2012 Poster and Demo Track,
+      pp. 59-63) is the widely-used one but was not read off the proceedings.
+      `kruegel2003`, `landauer2024critical` and `iglewicz1993` need no check --
+      the first two were read from the papers, the third is a standard book
 - [ ] Decide what to do about BGL/HDFS — see `NUMBERS.md`
 - [ ] Decide whether to fix or keep the four below-chance baselines
