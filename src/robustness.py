@@ -13,6 +13,14 @@ shows how much of the data an attacker must control before the detector
 goes blind - the detector's *breakdown point*.
 
     python -m src.robustness --dataset ait
+    python -m src.robustness --dataset ait --poison-source dnsmasq   # targeted
+
+By default the poison pool is every attack line of the validation period
+(untargeted). On AIT that pool is mostly web scanning while the test
+period is almost all DNS exfiltration, so the poison is not the attack
+being detected. --poison-source restricts the pool to one log source, so
+the attacker floods training with the same kind of attack the test period
+contains; this measures the breakdown point of the detector for that attack.
 """
 
 from __future__ import annotations
@@ -67,9 +75,28 @@ def poisoned_training_set(clean: pd.DataFrame, attack: pd.DataFrame,
     return pd.concat([keep, attack])
 
 
+def attack_pool(val: pd.DataFrame, poison_source: Optional[str] = None) -> pd.DataFrame:
+    """Attack lines the attacker may inject, taken from the validation period.
+
+    Untargeted (default): every labelled attack line in validation. On AIT
+    that pool is mostly web scanning while the test period is almost all
+    DNS exfiltration, so the poison and the evaluated attack differ.
+
+    Targeted (`poison_source`, e.g. "dnsmasq"): only attack lines from one
+    log source, so the poison is the same kind of attack the test period
+    contains. This is the experiment that measures the breakdown point of
+    the median/IQR profile for the attack actually being detected.
+    """
+    attack = val[val["label"] == 1]
+    if poison_source:
+        attack = attack[attack["source"] == poison_source]
+    return attack
+
+
 def run(dataset: str, cfg: dict, models: Optional[List[str]] = None,
         quantile: float = 0.80, seeds: Optional[List[int]] = None,
-        demo_mode: Optional[bool] = None, verbose: bool = True) -> pd.DataFrame:
+        demo_mode: Optional[bool] = None, verbose: bool = True,
+        poison_source: Optional[str] = None) -> pd.DataFrame:
     models = models or DEFAULT_MODELS
     seeds = seeds or [cfg["seed"]]
     set_seed(cfg["seed"])
@@ -77,7 +104,7 @@ def run(dataset: str, cfg: dict, models: Optional[List[str]] = None,
     df, ctx, _ = prepare(dataset, cfg, demo_mode)
     train, val, test, _, _ = three_way_split(df)
     clean = train[train["label"] == 0]
-    attack = val[val["label"] == 1]
+    attack = attack_pool(val, poison_source)
     if attack.empty:
         raise ValueError(f"{dataset}: no attack lines available to poison with")
 
@@ -85,6 +112,8 @@ def run(dataset: str, cfg: dict, models: Optional[List[str]] = None,
         print(f"\n{'='*76}\n{dataset.upper()} - poisoning resistance\n{'='*76}")
         print(f"clean training lines {len(clean):,} | attack lines available "
               f"{len(attack):,} | test attacks {int((test['label']==1).sum()):,}")
+        print("  poison pool by source: " + ", ".join(
+            f"{s} {n:,}" for s, n in attack["source"].value_counts().items()))
 
     rows = []
     for name in models:
@@ -124,7 +153,8 @@ def run(dataset: str, cfg: dict, models: Optional[List[str]] = None,
     frame = pd.DataFrame(rows)
     out = project_path(cfg["paths"]["results"], "robustness")
     out.mkdir(parents=True, exist_ok=True)
-    frame.to_csv(out / f"{dataset}.csv", index=False)
+    tag = f"{dataset}_targeted_{poison_source}" if poison_source else dataset
+    frame.to_csv(out / f"{tag}.csv", index=False)
 
     # Breakdown point: the first poison level at which a model loses more
     # than half the detection it started with.
@@ -144,9 +174,9 @@ def run(dataset: str, cfg: dict, models: Optional[List[str]] = None,
             "survives_to": max([l for l in g.index if l == 0 or g[l] >= 0.5 * baseline],
                                default=0.0) if np.isfinite(baseline) and baseline > 0 else None,
         })
-    pd.DataFrame(summary).to_csv(out / f"{dataset}_summary.csv", index=False)
+    pd.DataFrame(summary).to_csv(out / f"{tag}_summary.csv", index=False)
     if verbose:
-        print(f"\nwrote {out / (dataset + '.csv')}")
+        print(f"\nwrote {out / (tag + '.csv')}")
     return frame
 
 
@@ -158,10 +188,14 @@ def main() -> int:
     ap.add_argument("--seeds", nargs="*", type=int, default=[42, 7, 1234])
     ap.add_argument("--quantile", type=float, default=0.80)
     ap.add_argument("--full", action="store_true")
+    ap.add_argument("--poison-source", default=None,
+                    help="targeted poisoning: inject only attack lines from this "
+                         "log source (e.g. dnsmasq); default uses every attack line")
     args = ap.parse_args()
 
     frame = run(args.dataset, cfg, args.models, args.quantile,
-                args.seeds, demo_mode=not args.full)
+                args.seeds, demo_mode=not args.full,
+                poison_source=args.poison_source)
     pivot = (frame.groupby(["model", "poison_target"])["recall"].mean()
              .unstack() * 100).round(1)
     print(f"\n{'='*76}\nRECALL (%) AFTER ADAPTING ON POISONED DATA\n{'='*76}")
