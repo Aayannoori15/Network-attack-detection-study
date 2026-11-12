@@ -4,5 +4,10 @@ __pycache__/
 data/raw/
 data/processed/
 data/cache/
-results/
 *.pyc
+
+# Results are small (~184K) and the paper's figures + audit script read them,
+# so they are tracked. Regenerate with: python -m src.run_benchmark --dataset ait
+
+# Regenerable PNG previews of the paper figures; the PDFs are what ship.
+paper/figs/png_fig_*.png

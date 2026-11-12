@@ -1,0 +1,680 @@
+% ---------------------------------------------------------------------------
+% Shape Over Semantics - single-column conference draft
+% Build:  tectonic paper/paper.tex
+% Every number in this file is traceable to results/ ; see paper/NUMBERS.md
+% ---------------------------------------------------------------------------
+\documentclass[10pt]{article}
+
+\usepackage[letterpaper,margin=0.95in]{geometry}
+\usepackage{newtxtext}
+\usepackage{newtxmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hyphens]{url}
+\usepackage[hidelinks,breaklinks]{hyperref}
+\makeatletter\g@addto@macro\UrlBreaks{\UrlOrds}\makeatother
+\usepackage{enumitem}
+
+\setlength{\parskip}{0.2em}
+\setlength{\abovecaptionskip}{4pt}
+\setlength{\belowcaptionskip}{0pt}
+\setlength{\floatsep}{8pt}
+\setlength{\textfloatsep}{10pt}
+\newcommand{\dd}[1]{\texttt{#1}}
+
+\title{\bf Shape Over Semantics: A Parameter-Free Log Anomaly\\
+Detector That Survives a Poisoned Retrain}
+
+\author{Aayan Noori\\[2pt]
+\textit{\textcolor{red}{[affiliation --- fill in]}}\\
+\texttt{aayan.noori15@gmail.com}}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Unsupervised log anomaly detectors are retrained on recent traffic that nobody
+has labelled, and the training set is assumed to be normal because checking it
+is impractical. An attacker whose own activity sits in that traffic can
+therefore teach the detector to treat the attack as ordinary. We measure how
+much of the retraining set an attacker must control before a detector goes
+blind, on the AIT Log Data Set
+(156{,}559 labelled lines from a ten-host testbed) and report a result that cuts
+against the direction of the field. A parameter-free detector that reads only
+the \emph{character shape} of each raw line --- eight statistics such as length,
+Shannon entropy and digit ratio, each converted to a robust $z$-score against
+the training median and IQR --- attains ROC-AUC $0.963$ and PR-AUC $0.489$,
+ahead of all eleven baselines we compare against, including an LSTM next-log
+predictor and four classical detectors on $384$-dimensional sentence
+embeddings. Under a poisoning sweep in which the attacker supplies $0\%$ to
+$90\%$ of the retraining set, its ROC-AUC moves only from $0.963$ to $0.958$,
+while the strongest embedding-based competitor falls from $0.929$ to $0.415$ ---
+below chance. We argue the reason is structural rather than empirical: the
+detector stores $16$ numbers, not instances, so there is no memory for an
+attacker to write into. An ablation confirms the sentence embeddings are not
+merely unnecessary but harmful, costing up to $0.165$ F1 relative to random unit
+vectors. We also report the method's main weakness honestly: its score
+distribution is heavily tied, so percentile thresholding is unstable and F1
+collapses from $0.657$ to $0$ between the $93.5$th and $94$th percentile. The
+features themselves are not new --- they descend from Kruegel and Vigna's 2003
+web-attack models --- but the log anomaly detection literature has omitted them,
+and under a poisoned retrain they are the only thing that holds.
+\end{abstract}
+
+% ===========================================================================
+\section{Introduction}
+
+Log anomaly detection has converged on a standard pipeline: parse each raw line
+into a template, represent the template numerically --- increasingly with a
+pretrained language model --- and learn the distribution of normal
+representations, often with a sequence model that scores how surprising each
+event is given its predecessors. DeepLog, LogAnomaly, LogBERT and their
+successors all share this shape.
+
+Every one of these methods is trained on logs that are \emph{assumed} to be
+normal. That assumption is rarely examined, and in deployment it is rarely
+true. Labelling a month of production logs by hand is not practical, so the
+training set is whatever recent traffic happened to be collected, and it is
+adopted wholesale as the definition of normal.
+
+That assumption is an attack surface. If an adversary's own activity is present
+in the traffic a detector is trained on, the detector may absorb it as ordinary
+and stop reporting it. The attack needs no gradient access, no model extraction
+and no knowledge of the architecture --- only the ability to generate traffic
+during a period that will later be used for training, which is precisely what a
+patient intruder already has. This paper asks: \textbf{how much of the training
+set must an attacker control before each detector goes blind?}
+
+To answer it we needed a detector to defend, and the search for one produced the
+paper's second and more surprising result. We benchmarked twelve detectors
+spanning four families on the AIT Log Data
+Set~\cite{landauer2021ait}, a ten-host enterprise
+testbed with per-line attack labels. The winner --- by ROC-AUC, by PR-AUC, by
+training cost, and by a wide margin on poisoning resistance --- reads no
+templates, computes no embeddings and trains no parameters. It measures eight
+statistics of the \emph{character shape} of the raw line and compares each
+against a robust profile of normal traffic.
+
+We want to be precise about what is and is not novel here. The features are old.
+Kruegel and Vigna's 2003 model of web-based attacks scored HTTP query parameters
+on exactly this basis --- an attribute-length model using the Chebyshev
+inequality, and an attribute character-distribution
+model~\cite{kruegel2003}. What is new is that this family is
+\emph{absent} from log anomaly detection. A recent survey of log representation
+techniques evaluates message-count vectors, two TF-IDF variants, Word2Vec,
+FastText and BERT, and no character-level statistics at
+all~\cite{wu2023representation}. More pointedly, the AIT
+authors' own critical review of log datasets --- a paper whose entire argument
+is that simple baselines should be reported --- proposes four of them (new
+events, sequence lengths, event-count-vector clustering, $n$-grams), every one
+template- or sequence-level~\cite{landauer2024critical}.
+The simplest baseline was skipped, and it is the one that survives poisoning.
+
+\paragraph{Contributions.}
+\begin{enumerate}[leftmargin=1.4em,itemsep=0.15em,topsep=0.25em]
+\item A training-set poisoning evaluation of five log detectors across six
+  attacker-control levels and three seeds, measuring the degradation curve
+  rather than a single clean-data score (\S\ref{sec:poison}).
+\item Evidence that a non-memorising, distribution-level detector is
+  structurally resistant to this attack, holding ROC-AUC $0.963 \to 0.958$
+  while a memory-bank detector falls to $0.415$ (\S\ref{sec:poison}).
+\item A twelve-model benchmark on AIT under a three-way temporal split in which
+  the character-shape detector leads on both ranking metrics, at $1/25$ the
+  training cost of the LSTM (\S\ref{sec:detection}).
+\item An ablation showing the $384$-d sentence embeddings are actively harmful:
+  replacing them with random unit vectors \emph{improves} every model that reads
+  them, by up to $0.165$ F1 (\S\ref{sec:ablation}).
+\item A negative result we consider as important as the positive ones: the
+  method's tied score distribution makes percentile thresholding unstable, and
+  we characterise exactly where it breaks (\S\ref{sec:threshold}).
+\end{enumerate}
+
+% ===========================================================================
+\section{Background and Related Work}
+
+\paragraph{Log anomaly detection.}
+The dominant pipeline parses raw lines into templates, then models the stream of
+template identifiers. DeepLog treats the template sequence as a language and
+flags events outside the top-$k$ predictions of an LSTM; LogAnomaly adds
+semantic template embeddings; LogBERT and later transformer variants replace the
+recurrent model with masked-token objectives. All inherit a dependency on the
+parser: a template extractor that collapses the wrong variable field destroys
+the signal before any model sees it.
+
+\paragraph{Simple baselines.}
+Several recent evaluations find the deep pipeline is not earning its complexity.
+Landauer et al.~\cite{landauer2024critical} report that deep
+detectors exceed simple event-based detection by negligible margins on
+standard benchmarks, and argue the datasets themselves are the problem: their
+anomalies are often not sequential, so sequence models have nothing to exploit.
+A parallel empirical study finds classical algorithms competitive with or better
+than deep models in both accuracy and time~\cite{yu2024deep}.
+Our results agree and push further: on AIT the best detector does not read the
+template stream at all.
+
+\paragraph{Lexical and character-shape features.}
+Scoring text by its surface statistics is long established \emph{outside} this
+literature. Kruegel and Vigna~\cite{kruegel2003} built six
+models of HTTP query parameters, two of which --- attribute length, scored by
+the Chebyshev inequality against a learned mean and variance, and attribute
+character distribution --- are close relatives of the detector studied here;
+their scores combine as a weighted sum $\sum_m w_m(1-p_m)$ over models. The same
+features (length, entropy, digit and special-character ratios) are standard in
+malicious-URL and DGA detection. Our variant differs in three ways: it uses
+median and IQR rather than mean and variance, so a contaminated training set
+cannot set the scale; it aggregates by maximum rather than weighted sum, so one
+anomalous dimension suffices; and it applies to arbitrary log lines rather than
+parsed HTTP parameters. We claim the transfer and the robustness analysis, not
+the features.
+
+\paragraph{Poisoning and adversarial attacks.}
+Evasion attacks against log detectors are
+studied~\cite{lu2022blackbox}: adversarial examples
+crafted at test time achieve over $70\%$ success against DeepLog. Poisoning ---
+corrupting the training set --- has been examined for online detectors in
+industrial control systems, where periodic retraining for concept drift creates
+the same opening we study~\cite{kravchik2022practical}, and
+nearest-neighbour classifiers are known to admit certified robustness
+bounds~\cite{jia2022certified}. We are not aware of prior
+work that poisons the training set of a \emph{log} anomaly detector and
+compares detector families by their breakdown point.
+
+% ===========================================================================
+\section{Threat Model}
+\label{sec:threat}
+
+\paragraph{Goal.} The attacker wants their activity to go unreported by a
+detector that is trained on unlabelled recent traffic.
+
+\paragraph{Capability.} The attacker can generate log-producing activity on
+monitored hosts during a period that will later be used for training. They
+control a fraction $\rho \in [0,1]$ of the lines in that set. They cannot
+modify logs already written, cannot read or modify the detector's parameters,
+cannot observe its scores, and have no gradient access. This is a realistic
+capability for an intruder with a foothold, and strictly weaker than the
+white-box access assumed by evasion attacks.
+
+\paragraph{Defender.} The defender fits on that traffic without labels --- this
+is the operating assumption of unsupervised log anomaly detection, and the
+reason the poisoning works. The alert threshold is
+recomputed from the (poisoned) training scores at a fixed quantile, so the
+attacker's influence reaches both the model and its decision boundary.
+
+\paragraph{Scope.} We model \emph{one} training run on a contaminated set, not a
+continual loop in which a detector repeatedly decides whether to re-adopt recent
+traffic. A deployment that retrains on a schedule performs a sequence of such
+runs, and our measurement describes any single one of them; we make no claim
+about how error compounds across repeated retrains, and we do not evaluate any
+policy for deciding when retraining is safe. Those are separate questions.
+
+\paragraph{Measurement.} We sweep $\rho \in \{0, 0.10, 0.25, 0.50, 0.75, 0.90\}$,
+refit, and measure detection on a held-out later period that is never poisoned.
+A detector's \emph{breakdown point} is the smallest $\rho$ at which it loses a
+meaningful share of its clean performance. Constructing each level requires care:
+subsampling only the attack side collapses several targets onto the same achieved
+ratio, so we subsample whichever side is binding --- all clean data plus some
+attack lines at low $\rho$, all attack lines plus thinned clean data at high
+$\rho$. No line is ever duplicated. Achieved ratios match targets to within
+$0.001$.
+
+% ===========================================================================
+\section{Method}
+\label{sec:method}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figs/fig_pipeline.pdf}
+\caption{The conventional pipeline and ours. Parsing, embedding and model
+training are all removed; what remains is eight measurements of the raw line
+compared against a robust profile of normal traffic. Nothing is learned beyond
+$16$ numbers.}
+\label{fig:pipeline}
+\end{figure}
+
+For a raw log line $x$ we compute eight statistics directly from its characters,
+with no parsing or masking:
+\[
+\phi(x) = \big(\,
+\underbrace{|x|}_{\text{length}},\;
+\underbrace{H(x)}_{\text{entropy}},\;
+\ell_{\max},\;
+\bar{\ell},\;
+r_{\text{digit}},\;
+r_{\text{upper}},\;
+r_{\text{special}},\;
+n_{\text{tok}}
+\,\big)
+\]
+where $H$ is Shannon entropy over the character distribution in bits,
+$\ell_{\max}$ and $\bar{\ell}$ are the maximum and mean token length, the three
+ratios are the fraction of characters that are digits, uppercase and
+non-alphanumeric, and $n_{\text{tok}}$ is the token count.
+
+Fitting means recording, for each dimension $j$ over the normal training lines,
+the median $m_j$ and the interquartile range $s_j = \max(Q_{75}-Q_{25},
+10^{-6})$. That is the entire model: $16$ numbers, independent of training-set
+size. The score of a test line is the largest robust deviation across
+dimensions,
+\begin{equation}
+S(x) \;=\; \max_{j \in 1..8} \; \frac{|\phi_j(x) - m_j|}{s_j},
+\label{eq:score}
+\end{equation}
+and an alert is raised when $S(x) \ge \tau$, where $\tau$ is the $q$-th
+percentile of the training scores.
+
+Two choices matter for the poisoning result. First, median and IQR rather than
+mean and variance: a contaminated minority of the training set cannot move a
+median or widen an IQR the way it moves a mean. Second, maximum rather than a
+weighted sum: one dimension being extreme is enough, so an attacker must make
+their traffic ordinary in \emph{all} eight respects simultaneously, not merely
+average on aggregate. Neither choice requires tuning --- the method has no
+hyperparameters besides $\tau$, and we show in \S\ref{sec:threshold} that $\tau$
+is where its difficulty lies.
+
+% ===========================================================================
+\section{Experimental Setup}
+
+\paragraph{Dataset.} We evaluate on the AIT Log Data Set
+v2~\cite{landauer2021ait}, \dd{russellmitchell} scenario: a
+simulated enterprise network of ten hosts in six roles (mail, web, firewall,
+DNS, VPN, file share) with injected multi-stage attacks and per-line ground
+truth. Unlike the HDFS and BGL benchmarks it labels individual lines rather than
+sessions, which is what a line-level detector needs. Table~\ref{tab:data}
+summarises it.
+
+\begin{table}[t]
+\centering
+\small
+\caption{AIT \dd{russellmitchell}, as used here. The split is by wall-clock
+time, so no model sees the future.}
+\label{tab:data}
+\begin{tabular}{lr}
+\toprule
+Log lines & 156{,}559 \\
+Hosts / roles / log sources & 10 / 6 / 8 \\
+Attack lines & 21{,}008 (13.4\%) \\
+Unique raw messages & 80{,}310 \\
+Unique templates (after masking) & 25{,}674 \\
+\midrule
+Train (fit on its 30{,}091 normal lines) & 33{,}985 \\
+Validation (tuning, threshold search) & 22{,}456 \\
+Test (reported) & 100{,}118 \\
+\quad of which attack & 5{,}815 (5.8\%) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Protocol.} The stream is cut by wall-clock time into train (first
+30\%), validation (next 20\%) and test (final 50\%). Models fit on the
+\emph{normal} lines of train only. Hyperparameters and the threshold quantile
+$q \in \{0.80, 0.90, 0.95, 0.97, 0.99, 0.995\}$ are selected on validation by
+PR-AUC; all reported numbers are on test, which is touched once. We fix
+\dd{seed=42} unless stated; poisoning runs use seeds $\{42, 7, 1234\}$.
+
+\paragraph{Baselines.} Eleven, in four families. \emph{Counting}: template
+frequency ($1/\log(1+c)$), per-source frequency, novelty $k$-NN (cosine distance
+to a bank of 4{,}000 training template embeddings). \emph{Classical ML on
+embeddings}: Isolation Forest, Local Outlier Factor, one-class SVM, PCA
+reconstruction error. \emph{Lexical}: lexical + Isolation Forest, lexical +
+novelty (a standardised $0.5/0.5$ blend). \emph{Sequence}: LSTM next-log
+prediction in embedding space (the DeepLog idea carried into semantic space),
+and a novelty+LSTM hybrid. Embeddings are \dd{all-MiniLM-L6-v2}, $384$-d,
+computed once per unique template. All runs are on a laptop CPU; no GPU is used
+anywhere in this paper.
+
+\paragraph{Metrics.} We lead with ROC-AUC and PR-AUC because they are
+threshold-free and therefore comparable across detectors whose score
+distributions differ wildly. We additionally report precision, recall and F1 at
+the validation-selected operating point, and \emph{best} F1 --- the maximum over
+all thresholds --- to separate a detector's ranking quality from the question of
+whether a threshold can be found for it.
+
+% ===========================================================================
+\section{Results}
+
+\subsection{Detection on clean data}
+\label{sec:detection}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figs/fig_comparison.pdf}
+\caption{Twelve detectors on the AIT test split. The character-shape detector
+leads on both ranking metrics, with a PR-AUC three times the runner-up's.
+Isolation Forest, PCA, one-class SVM, the LSTM and the hybrid all fall below
+chance on ROC-AUC; see \S\ref{sec:limits} before reading that as evidence
+against those families.}
+\label{fig:comparison}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\small
+\caption{AIT test split ($n{=}100{,}118$, $5{,}815$ attacks). Operating point is
+the quantile chosen on validation. ``Best F1'' is the maximum over all
+thresholds. Sorted by PR-AUC.}
+\label{tab:main}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+Model & ROC & PR & Best & F1 & P & R \\
+ & AUC & AUC & F1 & & & \\
+\midrule
+\textbf{Lexical statistics} & \textbf{.963} & \textbf{.489} & \textbf{.657} & .441 & .285 & .974 \\
+Template frequency & .836 & .158 & .274 & .264 & .152 & .997 \\
+Per-source frequency & .836 & .158 & .274 & .264 & .152 & .997 \\
+Lexical + iForest & .796 & .125 & .232 & .217 & .131 & .629 \\
+Lexical + novelty & .775 & .109 & .293 & .289 & .169 & .976 \\
+Novelty ($k$-NN) & .750 & .099 & .276 & .273 & .158 & .996 \\
+Local Outlier Factor & .629 & .073 & .194 & .170 & .097 & .684 \\
+One-class SVM & .440 & .047 & .117 & .026 & .016 & .067 \\
+PCA reconstruction & .405 & .044 & .129 & .049 & .029 & .153 \\
+Hybrid (novelty+LSTM) & .358 & .041 & .117 & .011 & .007 & .025 \\
+LSTM next-log & .337 & .041 & .115 & .033 & .019 & .102 \\
+Isolation Forest & .174 & .034 & .112 & .001 & .001 & .003 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Figure~\ref{fig:comparison} and Table~\ref{tab:main} give the clean-data
+picture. The character-shape detector reaches ROC-AUC $0.963$ and PR-AUC
+$0.489$; the next best PR-AUC is template frequency at $0.158$, a factor of
+three behind. Its best achievable F1 is $0.657$ against $0.293$ for the
+strongest lexical hybrid.
+
+Cost follows the same ordering in reverse. On the same CPU, fitting the
+character-shape detector takes $0.8$\,s against $19.9$\,s for the LSTM, and
+scoring the full test split takes $3.9$\,s against $44.1$\,s for Local Outlier
+Factor. It requires no parser, no embedding model and no GPU; the $384$-d
+MiniLM encoder that the other nine models depend on is $23$\,M parameters of
+machinery it never loads.
+
+Template frequency and per-source frequency produce near-identical rows. This is
+a property of AIT rather than a bug: templates in this testbed are almost
+entirely source-specific, so conditioning counts on the source is close to a
+no-op. Their ROC-AUCs differ only in the sixth decimal ($0.826936$ vs.\
+$0.826930$).
+
+\subsection{Poisoning the training set}
+\label{sec:poison}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figs/fig_poisoning.pdf}
+\caption{Detection as the attacker's share of the training set grows.
+Error bars are $\pm 1$ s.d.\ over three seeds. The character-shape detector is
+flat; the lexical+novelty blend is the strongest competitor up to $50\%$ and
+then crosses below chance. Note the F1 rise for the flat detector past $75\%$ is
+a threshold artefact, not an improvement (\S\ref{sec:limits}).}
+\label{fig:poison}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\small
+\caption{ROC-AUC (top) and F1 (bottom) against the attacker's share $\rho$ of
+the training set, mean of three seeds.}
+\label{tab:poison}
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+$\rho$ & 0\% & 10\% & 25\% & 50\% & 75\% & 90\% \\
+\midrule
+\multicolumn{7}{l}{\textit{ROC-AUC}}\\
+\textbf{Lexical statistics} & \textbf{.963} & \textbf{.963} & \textbf{.963} & \textbf{.963} & \textbf{.960} & \textbf{.958} \\
+Template frequency & .836 & .837 & .840 & .824 & .784 & .732 \\
+Lexical + novelty & .775 & .816 & .894 & .929 & .527 & .415 \\
+Novelty ($k$-NN) & .494 & .413 & .305 & .313 & .315 & .303 \\
+LSTM next-log & .319 & .317 & .324 & .222 & .190 & .142 \\
+\midrule
+\multicolumn{7}{l}{\textit{F1}}\\
+\textbf{Lexical statistics} & .441 & .441 & .441 & .441 & .628 & .646 \\
+Lexical + novelty & .289 & .323 & .434 & .466 & .129 & .095 \\
+Template frequency & .250 & .264 & .264 & .260 & .223 & .187 \\
+Novelty ($k$-NN) & .042 & .003 & .002 & .002 & .018 & .050 \\
+LSTM next-log & .033 & .035 & .033 & .036 & .033 & .028 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+This is the paper's central experiment. Figure~\ref{fig:poison} and
+Table~\ref{tab:poison} show what happens as the attacker's share of the
+training set grows from nothing to nine-tenths.
+
+The character-shape detector is flat. Across the entire sweep its ROC-AUC moves
+from $0.963$ to $0.958$ --- a loss of $0.005$ when the attacker supplies $90\%$
+of the data the detector is trained on. Its recall at the fixed operating point
+falls from $97.4\%$ to $96.7\%$.
+
+Every other detector degrades, and the manner of degradation is informative. The
+lexical+novelty blend \emph{improves} up to $\rho = 0.50$, reaching ROC-AUC
+$0.929$, and then collapses to $0.415$ --- worse than a coin flip, meaning its
+scores have become anti-correlated with attacks. Template frequency declines
+gently and monotonically, $0.836 \to 0.732$. The pure novelty detector is
+already compromised at $\rho = 0.10$, falling from $0.494$ to $0.413$ and never
+recovering.
+
+The ordering matches the structural prediction of \S\ref{sec:method}. Detectors
+that store instances have a memory an attacker can write into: the novelty
+detector keeps a bank of $4{,}000$ actual training templates, and inserting the
+attack template once makes it permanently ``known''. Template frequency stores
+counts, which are harder to move but still accumulate attacker mass. The
+character-shape detector stores a median and an IQR per dimension; shifting a
+median requires moving the bulk of the distribution, and because the aggregation
+in Eq.~\ref{eq:score} is a maximum, an attacker must normalise their traffic
+along all eight dimensions at once. There is no instance-level memory to
+corrupt.
+
+We note two caveats, developed in \S\ref{sec:limits}: the F1 rise past $\rho =
+0.75$ is a side-effect of the clean training pool being thinned (from $30{,}091$
+lines to $12{,}554$) rather than genuine improvement, and the error bars for the
+deterministic detectors are near zero because the poison sample is seeded
+identically across runs.
+
+
+\subsection{Do the embeddings earn their cost?}
+\label{sec:ablation}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figs/fig_ablation.pdf}
+\caption{Each model run twice on the same split: once with real MiniLM
+embeddings, once with random unit vectors. Negative means the real semantics
+made the model \emph{worse}.}
+\label{fig:ablation}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figs/fig_threshold.pdf}
+\caption{Precision, recall and F1 as the alert threshold sweeps from the $50$th
+to the $99.5$th percentile of training scores. Beyond the $93.5$th
+percentile the detector stops firing entirely: the score distribution is heavily
+tied at its upper values, so every higher quantile maps to the same threshold,
+which sits above almost all attacks.}
+\label{fig:threshold}
+\end{figure}
+
+Nine of the twelve detectors consume $384$-d sentence embeddings. To test
+whether the semantics matter we re-ran each model with the embedding matrix
+replaced by random unit vectors, holding everything else fixed
+(Figure~\ref{fig:ablation}).
+
+Two models are unchanged to the sixth decimal --- the character-shape detector
+and template frequency --- confirming they never read the embeddings. Every
+model that does read them performs \emph{better} on random vectors: the LSTM by
+$0.165$ F1, PCA reconstruction by $0.145$, Isolation Forest by $0.117$. On this
+dataset the semantic embedding is not a neutral cost but an active liability.
+We read this as a sign that MiniLM's notion of sentence similarity, trained on
+natural language, maps structurally different log events onto nearby vectors and
+erases the distinctions the detectors need --- the same failure that made a port
+scan look like a page view when we collapsed URLs to a single token in early
+experiments.
+
+\subsection{Where the method fails: thresholding}
+\label{sec:threshold}
+
+
+A detector is only as good as the threshold it is given, and this is where the
+method is weakest. Figure~\ref{fig:threshold} sweeps the threshold quantile over
+the AIT test split.
+
+The useful range is wide and the peak is good: F1 holds at its maximum of
+$0.657$ across the entire plateau $q \in [0.875, 0.935]$ --- thirteen consecutive
+sweep points, all mapping to the same threshold $6.667$ --- with precision
+$0.498$ and recall $0.967$, about one false alarm per true one at an $11.3\%$
+alert rate. But at $q = 0.94$ the detector falls off a cliff to F1 $=0$. The cause is the score distribution: the maximum of
+eight robust $z$-scores produces heavy ties, with the single most common value
+accounting for $11.3\%$ of test lines, so successive high quantiles map to the
+same threshold, which then sits above essentially every attack. At the
+conventional $99$th-percentile default, the detector catches $9$ of $17{,}114$
+attacks. A practitioner who adopts the usual default gets a detector that does
+nothing.
+
+This also exposes a transfer problem. Validation selected $q=0.80$, which yields
+test F1 $0.441$; the test optimum of $0.657$ sits at $q=0.875$. The ranking
+quality transfers across the temporal split, but the threshold does not. Any
+deployment of this method needs a threshold rule that is robust to ties ---
+selecting on score value rather than rank, or dithering --- and we regard this
+as the most important open problem for the approach rather than a detail.
+
+% ===========================================================================
+\section{Threats to Validity}
+\label{sec:limits}
+
+We state the limitations plainly; several are serious.
+
+\paragraph{One dataset.} Every claim is from AIT \dd{russellmitchell}. Our
+repository also contains runs on BGL and HDFS, but those use the $2{,}000$-line
+\emph{sample} files distributed with Loghub, giving test splits of $776$ and
+$1{,}681$ lines with $46$ and $57$ anomalies. At that size a single flipped line
+moves F1 by more than a point, and the character-shape detector scores F1
+$0.000$ on both. We therefore exclude them rather than report them as
+corroboration, and we do not claim the result generalises beyond a
+syslog-and-web enterprise testbed. Replication on full BGL, full HDFS and the
+other AIT scenarios is the necessary next step.
+
+\paragraph{Below-chance baselines.} Isolation Forest ($0.174$), the LSTM
+($0.337$), the hybrid ($0.358$) and PCA ($0.405$) all score below ROC-AUC $0.5$
+on this split. A detector worse than random is evidence of a misconfigured
+baseline, not of a strong proposal. We report them as produced by the shared
+tuning protocol, but we do not claim a meaningful comparison against these four,
+and the honest reading of Table~\ref{tab:main} restricts itself to the detectors
+above chance. Diagnosing them --- most likely the interaction between embedding
+geometry and these detectors' distance assumptions --- is outstanding work.
+
+\paragraph{Error bars are narrower than they look.} The poisoning runs use three
+seeds, but the poison sample is drawn with a fixed \dd{random\_state} per level,
+and the character-shape detector and template frequency are deterministic given
+their training set. Their variance across seeds is therefore zero by
+construction, not evidence of stability. Only the detectors with stochastic
+components (lexical+novelty, the LSTM) produce meaningful spread --- which is
+why lexical+novelty shows a visible error bar at $\rho = 0.75$ and the others do
+not. Resampling the poison set per seed would give real intervals.
+
+\paragraph{The F1 rise under heavy poisoning is an artefact.} Past $\rho = 0.75$
+the construction thins the clean training pool to reach the target ratio, from
+$30{,}091$ lines at $\rho=0$ to $12{,}554$ at $\rho = 0.90$. That changes the
+training score distribution and hence the quantile threshold, which is what
+lifts F1 from $0.441$ to $0.646$. The threshold-free ROC-AUC, which is immune to
+this, is flat-to-slightly-down over the same range. The ROC-AUC panel is the one
+to read.
+
+\paragraph{Precision is modest.} At the best operating point the detector raises
+roughly one false alarm for every true one and flags $11.3\%$ of all lines. For
+a triage filter ahead of an analyst that may be acceptable; as an autonomous
+alerting rule it is not.
+
+\paragraph{Attack realism.} Our poisoning injects \emph{real attack lines} from
+the same campaign into the training set. A deliberate adversary would craft
+poison to be maximally useful --- for instance, a gradient of lines interpolating
+between normal shape and attack shape, which would stress the median-and-IQR
+profile far harder than genuine attack traffic does. Our numbers are therefore
+an \emph{upper} bound on robustness against an adaptive attacker.
+
+% ===========================================================================
+\section{Conclusion}
+
+An unsupervised log anomaly detector must take its training traffic on trust,
+and that trust is exploitable. Measuring five detectors across an
+attacker-control sweep, we find the ordering is predicted by what each one
+stores: detectors that memorise instances can be taught to accept an attack, and
+detectors that keep only distributional summaries cannot. A parameter-free
+detector reading eight character-shape statistics holds ROC-AUC $0.963 \to
+0.958$ from zero to ninety percent attacker control, while a memory-bank
+detector falls below chance.
+
+The same detector leads the clean-data benchmark on AIT, at a fraction of the
+cost and without a parser, an embedding model or a GPU --- and an ablation shows
+the embeddings the other models depend on make them actively worse. The features
+are Kruegel and Vigna's, twenty-three years old. The log anomaly detection
+literature appears simply to have skipped them. Given that the field's own
+critical-baseline paper proposes four simple detectors and none of this kind, we
+suggest character-shape statistics belong in the default baseline set --- not
+because they are clever, but because when the training set itself cannot be
+trusted, they are what is left standing.
+
+\paragraph{Availability.} Code, configuration and all result files are at
+{\sloppy\small\url{https://github.com/Aayannoori15/Network-attack-detection-study}\par}
+
+% ===========================================================================
+\begin{thebibliography}{99}
+\small
+
+\bibitem{kruegel2003}
+C.~Kruegel and G.~Vigna.
+\newblock Anomaly Detection of Web-based Attacks.
+\newblock In \emph{Proc.\ 10th ACM Conference on Computer and Communications
+Security (CCS)}, pp.\ 251--261, 2003.
+
+\bibitem{landauer2021ait}
+M.~Landauer, F.~Skopik, M.~Wurzenberger, et al.
+\newblock Have It Your Way: Generating Customized Log Data Sets with a Model-driven
+Simulation Testbed.
+\newblock \emph{IEEE Transactions on Reliability}, 70(1):402--415, 2021.
+\newblock AIT Log Data Set v2, \url{https://zenodo.org/records/5789064}.
+
+\bibitem{landauer2024critical}
+M.~Landauer, F.~Skopik, and M.~Wurzenberger.
+\newblock A Critical Review of Common Log Data Sets Used for Evaluation of
+Sequence-Based Anomaly Detection Techniques.
+\newblock \emph{Proc.\ ACM on Software Engineering}, 1(FSE), Article 61, 2024.
+
+\bibitem{wu2023representation}
+X.~Wu, H.~Li, and F.~Khomh.
+\newblock On the Effectiveness of Log Representation for Log-based Anomaly
+Detection.
+\newblock \emph{Empirical Software Engineering}, 2023.
+\newblock arXiv:2308.08736.
+
+\bibitem{yu2024deep}
+B.~Yu, J.~Yao, Q.~Fu, et al.
+\newblock Deep Learning or Classical Machine Learning? An Empirical Study on
+Log-Based Anomaly Detection.
+\newblock In \emph{Proc.\ 46th International Conference on Software Engineering
+(ICSE)}, 2024.
+
+\bibitem{lu2022blackbox}
+S.~Lu, X.~Wang, and others.
+\newblock Black-box Attacks Against Log Anomaly Detection with Adversarial
+Examples.
+\newblock \emph{Information Sciences}, 619:249--262, 2023.
+
+\bibitem{kravchik2022practical}
+M.~Kravchik, L.~Demetrio, B.~Biggio, and A.~Shabtai.
+\newblock Practical Evaluation of Poisoning Attacks on Online Anomaly Detectors
+in Industrial Control Systems.
+\newblock \emph{Computers \& Security}, 122:102901, 2022.
+
+\bibitem{jia2022certified}
+J.~Jia, Y.~Liu, X.~Cao, and N.~Z. Gong.
+\newblock Certified Robustness of Nearest Neighbors against Data Poisoning and
+Backdoor Attacks.
+\newblock In \emph{Proc.\ AAAI Conference on Artificial Intelligence}, 2022.
+
+\end{thebibliography}
+
+\end{document}

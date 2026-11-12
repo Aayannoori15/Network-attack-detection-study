@@ -1,0 +1,19 @@
+{
+  "dataset": "bgl",
+  "templates": {
+    "lines": 2000,
+    "unique_raw_messages": 1367,
+    "unique_templates": 151,
+    "compression": 9.052980132450331,
+    "embeddings_saved": 1216
+  },
+  "split": {
+    "train_lines": 1224,
+    "train_normal": 1127,
+    "train_attacks": 97,
+    "test_lines": 776,
+    "test_attacks": 46,
+    "test_attack_pct": 5.927835051546391,
+    "cut": "2005-08-07 01:15:55.700000"
+  }
+}

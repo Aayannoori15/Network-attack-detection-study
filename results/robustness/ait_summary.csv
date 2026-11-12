@@ -1,0 +1,6 @@
+model,clean_recall,breakdown_at,survives_to
+lexical_novelty,0.9757523645743765,,0.9
+lexical_stats,0.9735167669819432,,0.9
+novelty_knn,0.13688736027515047,0.1,0.9
+sequence_lstm,0.09888220120378331,,0.9
+template_frequency,0.9969045571797076,,0.9

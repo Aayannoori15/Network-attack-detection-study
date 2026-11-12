@@ -1,0 +1,19 @@
+{
+  "dataset": "hdfs",
+  "templates": {
+    "lines": 2000,
+    "unique_raw_messages": 2000,
+    "unique_templates": 16,
+    "compression": 125.0,
+    "embeddings_saved": 1984
+  },
+  "split": {
+    "train_lines": 319,
+    "train_normal": 307,
+    "train_attacks": 12,
+    "test_lines": 1681,
+    "test_attacks": 57,
+    "test_attack_pct": 3.390838786436645,
+    "cut": "2008-11-10 07:55:27.600000"
+  }
+}

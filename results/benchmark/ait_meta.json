@@ -1,0 +1,19 @@
+{
+  "dataset": "ait",
+  "templates": {
+    "lines": 156559,
+    "unique_raw_messages": 80310,
+    "unique_templates": 25674,
+    "compression": 3.1280673054451973,
+    "embeddings_saved": 54636
+  },
+  "split": {
+    "train_lines": 33985,
+    "train_normal": 30091,
+    "train_attacks": 3894,
+    "test_lines": 122574,
+    "test_attacks": 17114,
+    "test_attack_pct": 13.962177949646746,
+    "cut": "2022-01-24 00:17:57.900000"
+  }
+}
