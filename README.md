@@ -1,7 +1,9 @@
 # Log Anomaly Detection — model comparison
 
-A prototype that compares nine anomaly detection models on real system logs,
-measured honestly. Everything runs on a laptop CPU.
+Code for the paper *Character-Shape Statistics for Log Anomaly Detection:
+Strengths, Attack Dependence and Behaviour Under Training-Set Poisoning*.
+It compares a character-shape detector with twelve baseline anomaly detectors
+on real system logs. Everything runs on a laptop CPU.
 
 ```bash
 cd project && source .venv/bin/activate
@@ -9,10 +11,10 @@ streamlit run app/streamlit_app.py      # the demo
 python -m src.run_benchmark --dataset ait   # (re)produce the numbers
 python -m src.tune --dataset ait --all      # hyperparameter search
 python -m src.robustness --dataset ait      # poisoning resistance
-python -m pytest tests/ -q                  # 89 tests
+python -m pytest tests/ -q                  # test suite
 ```
 
-## The four pages
+## The pages
 
 | Page | Answers |
 |---|---|
@@ -51,7 +53,7 @@ raw line → mask variables → template → embedding → model → anomaly sco
 |---|---|---|
 | counting | template frequency, per-source frequency, novelty (k-NN) | how rare is this template? |
 | classical ML | Isolation Forest, LOF, one-class SVM, PCA reconstruction | standard unsupervised outlier detection on embeddings |
-| **lexical** | lexical statistics, lexical + Isolation Forest, lexical + novelty | character *shape* of the raw line: length, entropy, token sizes |
+| **lexical** | lexical statistics, lexical + Isolation Forest, lexical + novelty, lexical + HBOS | character *shape* of the raw line: length, entropy, token sizes |
 | sequence | LSTM next-log, hybrid | uses the *order* of events, not just content |
 
 The simple models are in the comparison on purpose. If a counting baseline
@@ -103,9 +105,9 @@ Tuned leaderboard (settings chosen on validation, reported once on test):
 **The F1 figure is unstable on this dataset, and that is itself a finding.**
 Validation cannot separate the candidate cut-offs — "top 20%", "top 13%" and
 "top 12.5%" score 0.307, 0.306 and 0.304 there, a spread of 0.003. On test the
-same three give 0.441, 0.639 and 0.657. Tuning picks the first by a hair and
-lands on the worst of the three. Reporting 0.639 would mean choosing with
-hindsight on the test set, so **0.441 is the honest number**. The instability
+same three give 0.441, 0.639 and 0.657. Validation selects the first, which
+gives the lowest of the three on test. Reporting 0.639 would mean choosing with
+hindsight on the test set, so **0.441 is the reported number**. The instability
 traces back to the slices holding different attacks (see below).
 
 **Why the simplest model wins.** The dominant attack hides stolen data inside
@@ -113,9 +115,9 @@ DNS subdomains, making lines 243 characters instead of 66. A sentence embedding
 captures *meaning*, and both lines still mean "a DNS lookup". Character entropy
 alone separates them at ROC-AUC 0.943.
 
-**Honest caveat.** DNS exfiltration is 99.7% of the test slice, so solving it is
+**Caveat.** DNS exfiltration is 99.7% of the test slice, so solving it is
 most of the headline number. The model catches 0 of the 19 privilege-escalation
-lines. A fair summary: *excellent at data exfiltration, untested elsewhere.*
+lines. A fair summary: *effective at data exfiltration, untested elsewhere.*
 
 ## Layout
 
@@ -126,15 +128,14 @@ project/
     loaders.py             AIT / BGL / HDFS -> one schema
     preprocess.py          masking (incl. web-aware URL handling)
     embed.py               cached float16 embeddings of unique templates
-    models.py              the nine models, one interface
+    models.py              the 13 models, one interface
     benchmark.py           split + metrics
     run_benchmark.py       run every model, write results/benchmark/
     tune.py                three-way-split hyperparameter search
     robustness.py          poisoning-resistance experiment
-    detector.py drift.py trust.py simulate.py   (drift/adaptation experiment)
   app/                     streamlit_app.py + one module per page
   scripts/                 data download, disk report, cache cleanup
-  tests/                   89 tests
+  tests/                   unit and pipeline tests
   results/benchmark/       CSVs the UI reads
   results/tuning/          tuning outcomes
   results/robustness/      poisoning-resistance results
